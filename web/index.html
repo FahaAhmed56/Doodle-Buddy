@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Doodle Buddy · draw something!</title>
+<style>
+  :root { --bg:#fffaf2; --card:#fff; --ink:#3a3346; --muted:#9a92a6; --line:#f1e6d8; --pink:#ff8fab; --blue:#7cc6fe; --yel:#ffcf56; --grn:#8fd694; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Nunito", ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
+  .wrap { width: min(1000px, 95vw); margin: 24px auto; display: grid; grid-template-columns: auto 1fr; gap: 22px; }
+  .card { background: var(--card); border: 2px solid var(--line); border-radius: 28px; padding: 22px; box-shadow: 0 10px 30px #eadccb55; }
+  h1 { margin: 0; font-size: 27px; } h1 span { color: var(--pink); }
+  .sub { margin: 2px 0 14px; color: var(--muted); font-size: 14px; }
+  canvas { display: block; border-radius: 22px; background: #fffdf9; border: 2px dashed #ead9c4; cursor: crosshair; touch-action: none;
+           background-image: radial-gradient(#f0e4d4 1.2px, transparent 1.2px); background-size: 22px 22px; }
+  .row { display: flex; gap: 10px; margin-top: 12px; align-items: center; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 800; border: 0; border-radius: 16px; padding: 9px 16px; cursor: pointer; background: #f6efe6; color: var(--ink); }
+  button.primary { background: var(--pink); color: #fff; }
+  .buddy { display: flex; gap: 16px; align-items: center; }
+  #face { width: 120px; height: 120px; flex: none; }
+  .bubble { position: relative; background: #fff; border: 2px solid var(--line); border-radius: 20px; padding: 12px 16px; font-size: 19px; font-weight: 800; min-height: 56px; }
+  .bubble small { display: block; font-size: 13px; font-weight: 600; color: var(--muted); }
+  h2 { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 20px 0 10px; }
+  .bar { display: grid; grid-template-columns: 92px 1fr 48px; gap: 10px; align-items: center; margin: 7px 0; font-weight: 700; font-size: 14px; }
+  .track { height: 14px; background: #f6efe6; border-radius: 99px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 99px; background: var(--blue); transition: width .45s cubic-bezier(.3,1.4,.5,1); }
+  .bar.top .fill { background: var(--pink); }
+  .teach { display: none; margin-top: 10px; padding: 12px; border-radius: 18px; background: #fff4f7; }
+  .teach.show { display: block; }
+  .teach button { margin: 4px 4px 0 0; background: #fff; border: 2px solid #ffd3df; }
+  .stats { display: flex; gap: 10px; margin-top: 14px; }
+  .stat { flex: 1; text-align: center; border: 2px solid var(--line); border-radius: 16px; padding: 8px; }
+  .stat b { display: block; font-size: 22px; } .stat span { font-size: 12px; color: var(--muted); }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bounce { animation: bounce .5s cubic-bezier(.3,1.8,.5,1); }
+  @keyframes bounce { from { transform: scale(.85) rotate(-6deg); } to { transform: none; } }
+  @media (max-width: 820px) { .wrap { grid-template-columns: 1fr; } canvas { width: 100%; height: auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <h1>Doodle <span>Buddy</span> ✏️</h1>
+    <p class="sub">draw a circle, square, triangle, star, heart or lightning bolt — in one stroke</p>
+    <canvas id="pad" width="420" height="420"></canvas>
+    <div class="row">
+      <button id="clear">🧽 Clear</button>
+      <label class="muted"><input type="checkbox" id="showpts" checked /> show what Buddy sees</label>
+    </div>
+  </section>
+  <section class="card">
+    <div class="buddy">
+      <svg id="face" viewBox="0 0 120 120"></svg>
+      <div class="bubble" id="bubble">draw me something! 🎨<small>I know 6 shapes</small></div>
+    </div>
+    <div class="row" id="answer" style="display:none">
+      <button class="primary" id="yes">✅ Yes!</button>
+      <button id="no">❌ Nope</button>
+    </div>
+    <div class="teach" id="teach"><b>Oops! What did you draw?</b> I'll remember it 🧠<div id="teachbtns"></div></div>
+    <h2>How sure is Buddy?</h2>
+    <div id="bars"></div>
+    <div class="stats">
+      <div class="stat"><b id="right">0</b><span>right guesses</span></div>
+      <div class="stat"><b id="wrong">0</b><span>wrong guesses</span></div>
+      <div class="stat"><b id="known">0</b><span>examples learned</span></div>
+    </div>
+    <p class="muted" style="margin-top:14px">Buddy turns your stroke into 32 evenly spaced points, centres and scales it, then finds the most similar example it knows (comparing positions <i>and</i> stroke direction, from every start point, both ways round). Teach it and it adds your doodle as a new example — instant learning, no retraining.</p>
+  </section>
+</div>
+<script src="templates.js"></script>
+<script>
+const SHAPES = ["circle", "square", "triangle", "star", "heart", "lightning"];
+const EMOJI = { circle: "⭕", square: "🟪", triangle: "🔺", star: "⭐", heart: "💖", lightning: "⚡" };
+const N = 32, DIR_WEIGHT = 1.5;
+const $ = (s) => document.querySelector(s);
+const pad = $("#pad"), ctx = pad.getContext("2d");
+let stroke = [], drawing = false, lastGuess = null, lastPts = null, right = 0, wrong = 0;
+
+// ---------- same algorithm as sketch.py ----------
+function resample(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = cum[cum.length - 1], out = [];
+  if (L === 0) return Array(N).fill(pts[0]);
+  let j = 0;
+  for (let k = 0; k < N; k++) {
+    const t = (L * k) / (N - 1);
+    while (j < cum.length - 2 && cum[j + 1] < t) j++;
+    const seg = cum[j + 1] - cum[j] || 1, f = Math.min(1, Math.max(0, (t - cum[j]) / seg));
+    out.push([pts[j][0] + f * (pts[j + 1][0] - pts[j][0]), pts[j][1] + f * (pts[j + 1][1] - pts[j][1])]);
+  }
+  return out;
+}
+function normalise(pts) {
+  const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) || 1;
+  return pts.map(([x, y]) => [(x - mx) / span, (y - my) / span]);
+}
+const prepare = (pts) => normalise(resample(pts));
+function directions(p) {
+  return p.map((_, i) => {
+    const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)];
+    const div = i === 0 || i === p.length - 1 ? 1 : 2;
+    const dx = (b[0] - a[0]) / div, dy = (b[1] - a[1]) / div, n = Math.hypot(dx, dy) || 1;
+    return [dx / n, dy / n];
+  });
+}
+function distance(a, b) {
+  const da = directions(a); let best = Infinity;
+  for (const cand of [b, [...b].reverse()]) {
+    for (let s = 0; s < N; s++) {
+      const v = cand.map((_, i) => cand[(i + s) % N]), dv = directions(v);
+      let pos = 0, ang = 0;
+      for (let i = 0; i < N; i++) {
+        pos += Math.hypot(a[i][0] - v[i][0], a[i][1] - v[i][1]);
+        ang += Math.acos(Math.max(-1, Math.min(1, da[i][0] * dv[i][0] + da[i][1] * dv[i][1])));
+      }
+      best = Math.min(best, pos / N + DIR_WEIGHT * ang / N / Math.PI);
+    }
+  }
+  return best;
+}
+function classify(points) {
+  const q = prepare(points), best = {};
+  for (const t of TEMPLATES) best[t.label] = Math.min(best[t.label] ?? Infinity, distance(q, t.points));
+  const sim = Object.fromEntries(Object.entries(best).map(([k, d]) => [k, Math.exp(-d / 0.08)]));
+  const z = Object.values(sim).reduce((a, b) => a + b, 0);
+  const probs = Object.fromEntries(SHAPES.map((s) => [s, (sim[s] || 0) / z]));
+  return { probs, q };
+}
+
+// ---------- drawing ----------
+function pos(e) { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; }
+function redraw(pts = stroke) {
+  ctx.clearRect(0, 0, pad.width, pad.height);
+  ctx.lineWidth = 7; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#3a3346";
+  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke();
+  if (lastPts && $("#showpts").checked && !drawing) {
+    const r = resample(stroke);
+    r.forEach(([x, y], i) => { ctx.fillStyle = i === 0 ? "#ff8fab" : "#7cc6fe"; ctx.beginPath(); ctx.arc(x, y, i === 0 ? 7 : 4.5, 0, 7); ctx.fill(); });
+  }
+}
+pad.onpointerdown = (e) => { drawing = true; lastPts = null; stroke = [pos(e)]; hideAnswer(); redraw(); };
+pad.onpointermove = (e) => { if (drawing) { stroke.push(pos(e)); redraw(); } };
+window.onpointerup = () => { if (!drawing) return; drawing = false; if (stroke.length > 8) guess(); else redraw(); };
+$("#clear").onclick = () => { stroke = []; lastPts = null; redraw(); hideAnswer(); say("draw me something! 🎨", "I know 6 shapes"); face("happy"); bars(null); };
+$("#showpts").onchange = () => redraw();
+
+// ---------- buddy ----------
+function face(mood) {
+  const eyes = mood === "think" ? `<circle cx="44" cy="52" r="5" fill="#3a3346"/><circle cx="76" cy="48" r="5" fill="#3a3346"/>`
+    : mood === "sad" ? `<path d="M38 54 q6 -6 12 0 M70 54 q6 -6 12 0" stroke="#3a3346" stroke-width="4" fill="none" stroke-linecap="round" transform="rotate(180 60 54)"/>`
+    : `<path d="M38 54 q6 -8 12 0 M70 54 q6 -8 12 0" stroke="#3a3346" stroke-width="4" fill="none" stroke-linecap="round"/>`;
+  const mouth = mood === "sad" ? `<path d="M50 80 q10 -8 20 0" stroke="#3a3346" stroke-width="4" fill="none" stroke-linecap="round"/>`
+    : mood === "think" ? `<circle cx="62" cy="78" r="4" fill="#3a3346"/>` : `<path d="M48 72 q12 14 24 0 z" fill="#ff6b8b"/>`;
+  $("#face").innerHTML = `<rect x="14" y="18" width="92" height="88" rx="40" fill="#ffe08a" stroke="#3a3346" stroke-width="4"/>
+    <path d="M60 18 l-6 -12 l12 4 z" fill="#ff8fab" stroke="#3a3346" stroke-width="3"/>
+    <ellipse cx="32" cy="70" rx="8" ry="5" fill="#ff8fab" opacity=".6"/><ellipse cx="88" cy="70" rx="8" ry="5" fill="#ff8fab" opacity=".6"/>${eyes}${mouth}`;
+  $("#face").classList.remove("bounce"); void $("#face").offsetWidth; $("#face").classList.add("bounce");
+}
+function say(main, small = "") { $("#bubble").innerHTML = `${main}<small>${small}</small>`; }
+function bars(probs) {
+  $("#bars").innerHTML = SHAPES.map((s) => {
+    const p = probs ? probs[s] : 0, top = probs && s === lastGuess;
+    return `<div class="bar ${top ? "top" : ""}"><span>${EMOJI[s]} ${s}</span><div class="track"><div class="fill" style="width:${p * 100}%"></div></div><span>${Math.round(p * 100)}%</span></div>`;
+  }).join("");
+}
+function guess() {
+  const { probs, q } = classify(stroke);
+  lastPts = q;
+  lastGuess = SHAPES.reduce((a, b) => (probs[a] >= probs[b] ? a : b));
+  const conf = probs[lastGuess];
+  say(conf > 0.6 ? `that's a ${lastGuess}! ${EMOJI[lastGuess]}` : `hmm… a ${lastGuess}? ${EMOJI[lastGuess]}`,
+      conf > 0.6 ? `I'm ${Math.round(conf * 100)}% sure` : `only ${Math.round(conf * 100)}% sure — did I get it?`);
+  face(conf > 0.6 ? "happy" : "think"); bars(probs); redraw();
+  $("#answer").style.display = "flex";
+}
+function hideAnswer() { $("#answer").style.display = "none"; $("#teach").classList.remove("show"); }
+$("#yes").onclick = () => { right++; $("#right").textContent = right; say("yay! I'm getting good at this 🥳", "draw another one!"); face("happy"); hideAnswer(); };
+$("#no").onclick = () => { wrong++; $("#wrong").textContent = wrong; face("sad"); say("oh no… 🥺", "teach me below!"); $("#teach").classList.add("show"); $("#answer").style.display = "none"; };
+$("#teachbtns").innerHTML = SHAPES.map((s) => `<button data-s="${s}">${EMOJI[s]} ${s}</button>`).join("");
+$("#teachbtns").querySelectorAll("button").forEach((b) => (b.onclick = () => {
+  TEMPLATES.push({ label: b.dataset.s, points: prepare(stroke) });
+  $("#known").textContent = TEMPLATES.length;
+  say(`got it — that's a ${b.dataset.s}! ${EMOJI[b.dataset.s]}`, "I'll remember next time 🧠"); face("happy"); hideAnswer();
+}));
+$("#known").textContent = TEMPLATES.length;
+face("happy"); bars(null); redraw();
+</script>
+</body>
+</html>
